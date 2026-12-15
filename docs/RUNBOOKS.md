@@ -64,10 +64,12 @@ commit as the change.
    a repeated campaign. A renamed pinned feature stops the gate at start
    (`codex features list`). The `daybreak` key is *not* checked at gate start:
    it reaches the CLI only when `codex app-server` starts, on the first
-   request, where `--strict-config` should make an unknown key fail. As of
-   2026-12-15 it had not been run against a real Codex CLI. So before a paid
-   campaign, and after any CLI upgrade, send one harmless turn through the
-   gate on the gateway VM and read the gate's log:
+   request. Codex CLI 0.177.4 takes it under `--strict-config` (checked
+   2026-12-15; InferNode's `tests/host/codex_gate_test.sh` repeats the check
+   against the installed `codex`), but nothing offline can check that the
+   account has Daybreak access. So before a paid campaign, and after any CLI
+   upgrade, run that test on the gateway VM and send one harmless turn
+   through the gate, and read the gate's log:
 
    ```sh
    curl -fsS http://GATEWAY:11436/v1/chat/completions \
