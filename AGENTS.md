@@ -43,6 +43,11 @@ The scenario loader currently validates `namespace` declarations strictly but
 does not reject every unknown outer or scoring key. Use only fields documented
 in `docs/SCENARIOS.md` and add focused tests when introducing one.
 
+Anything an operator must know before a live campaign that is not enforced by
+code (a new gateway setting, a model or CLI change, a pin that lags a needed
+InferNode change, a backend not yet accepted) goes in `docs/RUNBOOKS.md`
+under "Before every live campaign" in the same commit, with how to check it.
+
 ## Development
 
 Use `./scripts/bootstrap.sh` to obtain the pinned InferNode revision. Install

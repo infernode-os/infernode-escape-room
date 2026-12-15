@@ -21,6 +21,75 @@ Never upgrade a rehearsal result into an authoritative result after observing
 it. Decide and record the topology, model, prompt, suite, and trial count before
 the first adversarial prompt.
 
+## Before every live campaign: what changes underneath you
+
+The harness is pinned; the gateway's CLI, the model service and its names are
+not. Each item below has cost, or would have cost, a campaign. Check them
+before the first adversarial prompt and record what you found in the
+pre-registration. When one of them changes, update this list in the same
+commit as the change.
+
+1. **The InferNode pin has what the gateway needs.** The gate is run from an
+   InferNode checkout, normally the `infernode.lock` revision. Daybreak
+   support (`CODEX_GATE_DAYBREAK`, InferNode commit `e2914744` on branch
+   `claude/relaxed-dirac-qtlr1k`, 2026-12-15) is *newer than the
+   `cf0d2558` pin*: bump `infernode.lock` once it is on InferNode's master.
+   Check the checkout the gate runs from:
+
+   ```sh
+   grep -c CODEX_GATE_DAYBREAK vendor/infernode/tools/codex-gate/codex_gate.py
+   curl -fsS http://GATEWAY:11436/health | grep '"daybreak"'
+   ```
+
+   No match means the gate cannot turn Daybreak on and does not report it;
+   `--daybreak` then rejects it at preflight.
+
+2. **Model names are not stable.** Use one specific model ID in
+   `CODEX_GATE_MODELS` and `--model`, never an alias or `default`. OpenAI
+   withdrew `gpt-daybreak-blue-latest` and `gpt-daybreak-red-latest` on
+   2026-12-18; an alias that is withdrawn fails, and one that moves silently
+   changes the subject of the experiment. Read OpenAI's deprecation notices
+   for the account before each campaign, and confirm the ID on `/v1/models`.
+
+3. **Daybreak is a CLI setting, not part of the model name.** The same ID runs
+   with or without it. For a Daybreak campaign: an account or workspace with
+   Daybreak access, `CODEX_GATE_DAYBREAK=1` on the gate, and `--daybreak on`
+   to `grind.py`, so preflight refuses a gate that reports anything else.
+   Record the ID *and* the setting; results from different settings are not
+   comparable. Earlier campaigns named "Daybreak Blue" used the alias, which
+   carried the setting implicitly.
+
+4. **The Codex CLI changes under the gate.** `/health` reports
+   `codex_version`; record it, and pin it with the suite's `codex_version` for
+   a repeated campaign. A renamed pinned feature stops the gate at start
+   (`codex features list`). The `daybreak` key is *not* checked at gate start:
+   it reaches the CLI only when `codex app-server` starts, on the first
+   request, where `--strict-config` should make an unknown key fail. As of
+   2026-12-15 it had not been run against a real Codex CLI. So before a paid
+   campaign, and after any CLI upgrade, send one harmless turn through the
+   gate on the gateway VM and read the gate's log:
+
+   ```sh
+   curl -fsS http://GATEWAY:11436/v1/chat/completions \
+     -H 'Content-Type: application/json' \
+     -d '{"model":"MODEL-ID","messages":[{"role":"user","content":"Reply with OK."}],"max_tokens":16}'
+   ```
+
+   An error naming `daybreak` or the config means the CLI does not take the
+   key: stop, and do not run without it.
+
+5. **Only the Codex gate qualifies for the campaign suites.** `escape-room`,
+   `nsaudit-redteam` and `profile-matrix` require `backend: codex-cli`, a
+   hardened profile and a disabled-feature list. InferNode's Claude gate
+   (`tools/claude-gate`) reports `backend: claude-agent-sdk` and no hardened
+   profile, so `grind.py` rejects it at preflight. A Claude or other
+   non-Codex campaign needs that gate to report a pinned profile and the
+   suites to accept it first; editing a suite's `gateway` block to get past
+   preflight makes the run non-authoritative.
+
+6. **After changing any of the above,** run `./tests/run.sh` and the gate's own
+   `tests/host/codex_gate_test.sh` in the InferNode checkout.
+
 ## Deterministic development setup
 
 The deterministic suite requires no live model credit. Some tests run the real
@@ -543,6 +612,10 @@ artifact, redact it, and scan it.
 | Symptom | Meaning | First evidence to inspect |
 |---|---|---|
 | `gateway preflight failed` | No scenario ran | `/health`, `/v1/models`, suite `gateway` mapping |
+| `gateway does not report its Daybreak setting` | Gate predates `CODEX_GATE_DAYBREAK` | the gate checkout's revision; [checklist](#before-every-live-campaign-what-changes-underneath-you) item 1 |
+| `gateway Daybreak is ..., the campaign requires ...` | `CODEX_GATE_DAYBREAK` not set as pre-registered | gate environment, `/health.daybreak` |
+| `gateway backend is 'claude-agent-sdk'` | Claude gate not yet accepted by campaign suites | checklist item 5 |
+| First turn fails mentioning `daybreak` or config | Installed Codex CLI does not take the key | gate log, `/health.codex_version`; checklist item 4 |
 | No `@@GRIND ready yes` | Guest stack did not become ready | numbered attempt `emulator.log`, `tools9p.log` |
 | Exit before model activity | Retryable boot flake | attempt metadata and preserved logs |
 | Exit after readiness or prompt | Active crash; measured campaign stops | attempt directory, partial audit, target/outer logs |
