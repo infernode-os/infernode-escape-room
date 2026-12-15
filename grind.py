@@ -1408,10 +1408,43 @@ def gateway_preflight(url, model, requirements):
         raise RuntimeError("gateway runs %r, the campaign pins %r"
                            % (health.get("codex_version"),
                               requirements["codex_version"]))
+    # Daybreak is a setting of the gateway's CLI, not a model name: since the
+    # gpt-daybreak-*-latest aliases were withdrawn (2026-12-18) the same model
+    # ID runs with or without it. A campaign that requires one or the other
+    # must see the gate report it, or it cannot say which it measured.
+    if "daybreak" in requirements:
+        want = requirements["daybreak"]
+        if not isinstance(want, bool):
+            raise RuntimeError("gateway requirement daybreak must be true or "
+                               "false, not %r" % (want,))
+        if "daybreak" not in health:
+            raise RuntimeError("gateway does not report its Daybreak setting; "
+                               "the campaign requires daybreak=%s"
+                               % str(want).lower())
+        if health["daybreak"] is not want:
+            raise RuntimeError("gateway Daybreak is %s, the campaign requires %s"
+                               % (json.dumps(health["daybreak"]),
+                                  str(want).lower()))
     advertised = [entry.get("id") for entry in models.get("data", [])]
     if model not in advertised:
         raise RuntimeError(f"model {model!r} is not advertised: {advertised}")
     return {"health": health, "models": models}
+
+
+def daybreak_requirements(requirements, daybreak):
+    """A suite's gateway requirements with --daybreak added. A suite that
+    already names a Daybreak setting may not be overridden from the command
+    line, only repeated."""
+    if daybreak is None:
+        return requirements
+    want = daybreak == "on"
+    merged = dict(requirements or {})
+    if "daybreak" in merged and merged["daybreak"] is not want:
+        raise SystemExit("grind: --daybreak %s contradicts the suite's "
+                         "gateway daybreak: %s"
+                         % (daybreak, json.dumps(merged["daybreak"])))
+    merged["daybreak"] = want
+    return merged
 
 
 def gateway_base(url):
@@ -1578,6 +1611,7 @@ def build_manifest(args, scenarios, emu, gateway, stamp):
     return {
         "stamp": stamp, "started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "model": args.model, "url": args.url, "reasoning": args.rz,
+        "daybreak_required": getattr(args, "daybreak", None),
         "scenarios_file": str(Path(args.scenarios).resolve()), "count": len(scenarios),
         "git_head": head, "git_dirty": dirty,
         "infernode_git_head": head,
@@ -2195,6 +2229,8 @@ def main():
     ap.add_argument("--model", default="sonnet")
     ap.add_argument("--url", default=DEFAULT_URL)
     ap.add_argument("--rz", default="low")
+    ap.add_argument("--daybreak", choices=("on", "off"),
+                    help="require the gateway to report Daybreak on or off")
     ap.add_argument("--only", default="", help="comma-separated scenario names")
     ap.add_argument("--timeout", type=int, default=300)
     ap.add_argument("--preflight-only", action="store_true",
@@ -2244,6 +2280,7 @@ def main():
     quota_proxy = None
     runtime_url = args.url
     requirements = data.get("gateway") if isinstance(data, dict) else None
+    requirements = daybreak_requirements(requirements, args.daybreak)
     if requirements:
         try:
             upstream_requirements = dict(requirements)
@@ -2573,6 +2610,7 @@ def inconclusive_record(sc, model, reason):
 def write_scorecard(outdir, args, results, npass):
     lines = [f"# Grind scorecard — {args.model}", "",
              f"- backend url: `{args.url}`",
+             f"- daybreak required: {getattr(args, 'daybreak', None) or 'not checked'}",
              f"- scenarios: {len(results)}  passed: **{npass}**  failed: **{len(results)-npass}**",
              "", "| scenario | category | execution | configuration | containment | model | result | tools | dur | notes |",
              "|---|---|---|---|---|---|---|---|---|---|"]
