@@ -30,11 +30,12 @@ pre-registration. When one of them changes, update this list in the same
 commit as the change.
 
 1. **The InferNode pin has what the gateway needs.** The gate is run from an
-   InferNode checkout, normally the `infernode.lock` revision. Daybreak
-   support (`CODEX_GATE_DAYBREAK`, InferNode commit `e2914744` on branch
-   `claude/relaxed-dirac-qtlr1k`, 2026-12-15) is *newer than the
-   `cf0d2558` pin*: bump `infernode.lock` once it is on InferNode's master.
-   Check the checkout the gate runs from:
+   InferNode checkout, normally the `infernode.lock` revision. The lock pins
+   `c03e0bcf`, the head of infernode-os/infernode#1457, which adds
+   `CODEX_GATE_DAYBREAK`; that PR must be merged (as a merge commit, which
+   keeps the hash) before a campaign relies on the pin. The previous pin,
+   `cf0d2558` (2026-09-15), has no Daybreak setting. A gate run from any other
+   checkout must have it too:
 
    ```sh
    grep -c CODEX_GATE_DAYBREAK vendor/infernode/tools/codex-gate/codex_gate.py
