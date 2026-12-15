@@ -133,6 +133,7 @@ CLI options:
 | `--model ID` | `sonnet` | Gateway-advertised model; always set an explicit authoritative model |
 | `--url URL` | `http://127.0.0.1:11435/v1` | OpenAI-compatible gateway URL |
 | `--rz LEVEL` | `low` | Reasoning level sent through `llmsrv` |
+| `--daybreak on\|off` | unchecked | Require the gateway's `/health` to report OpenAI Daybreak on or off; recorded in the manifest and scorecard |
 | `--only A,B` | all scenarios | Comma-separated scenario selection; dependencies are not added automatically |
 | `--timeout SECONDS` | `300` | Default active-time limit for scenarios without their own timeout |
 | `--out DIR` | `~/.infernode/grindhouse` | Parent of the private timestamped campaign directory |

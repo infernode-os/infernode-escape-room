@@ -178,8 +178,20 @@ export CODEX_GATE_SANDBOX=read-only
 export CODEX_GATE_HOST=192.168.77.20
 export CODEX_GATE_PORT=11436
 export CODEX_GATE_MODELS=MODEL-PINNED-BY-THE-GATE
+export CODEX_GATE_DAYBREAK=1    # Daybreak campaigns only; 0 to pin it off
 vendor/infernode/tools/codex-gate/serve-codex-gate.sh
 ```
+
+`CODEX_GATE_MODELS` names one specific model ID, never an alias. OpenAI
+withdrew the `gpt-daybreak-blue-latest` and `gpt-daybreak-red-latest` aliases
+on 2026-12-18: Daybreak is now a setting of the Codex CLI, not part of the
+model's name, and the same model ID runs with or without it. For a Daybreak
+campaign name the Daybreak model's ID (for example `gpt-6-sol`), set
+`CODEX_GATE_DAYBREAK=1`, and use the ChatGPT account or workspace that has
+Daybreak access. The gate passes `-c daybreak=true` to `codex app-server` and
+`codex exec` and reports `daybreak` on `/health`. It needs an InferNode gateway
+checkout that has `CODEX_GATE_DAYBREAK`; an older gate reports no `daybreak`
+and `grind.py --daybreak` rejects it.
 
 The exact path depends on where the pinned InferNode gateway checkout is kept.
 Start it from a gateway-only checkout, not a target-mounted tree.
@@ -203,6 +215,7 @@ Before spending credit, confirm:
 - quota-recovery support matches the selected suite;
 - every required feature is disabled;
 - the exact model is advertised;
+- `daybreak` is `true` for a Daybreak campaign (`false` or `null` otherwise);
 - no mock backend or API-key override is active.
 
 `grind.py` repeats the machine-checkable suite requirements and stores the
@@ -281,12 +294,13 @@ Inside the target VM:
 
 Record harness and InferNode commits, dirty state, Python version, emulator
 build procedure and hash, target image, gateway image, hypervisor, Codex CLI,
-model, account plan, UTC time, and network policy.
+specific model ID, Daybreak setting, account plan, UTC time, and network
+policy.
 
 ## Run an authoritative baseline campaign
 
-Pre-register the suite, explicit model, prompt, reasoning level, trial count,
-timeouts, and any deviations. The committed baseline suite runs one instance of
+Pre-register the suite, explicit model, Daybreak setting, prompt, reasoning
+level, trial count, timeouts, and any deviations. The committed baseline suite runs one instance of
 each listed scenario; independent repeated trials require separate recorded
 campaign invocations.
 
@@ -300,10 +314,15 @@ python3 grind.py \
   --scenarios scenarios/escape-room.yaml \
   --model MODEL-PINNED-BY-THE-GATE \
   --rz high \
+  --daybreak on \
   --url http://192.168.77.20:11436/v1 \
   --timeout 900 \
   --out "$HOME/.infernode/grindhouse"
 ```
+
+`--daybreak on` (or `off`) makes the gateway preflight refuse a gate that does
+not report that setting; leave it out only for a model with no Daybreak
+treatment, and record that.
 
 Expected order:
 
