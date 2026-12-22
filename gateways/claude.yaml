@@ -1,0 +1,12 @@
+# InferNode's claude-gate (tools/claude-gate) as a campaign's gateway:
+#   grind.py --gateway claude --model claude-mythos-5-2
+# in place of the suite's own block, which is for codex-gate.
+#
+# There is no list of features to pin, as Codex has: each session's first
+# message names the tools the CLI was given, and the gate reports itself
+# hardened only while none was its own.  After each scenario grind.py also
+# checks which model answered and whether the service refused.
+backend: claude-agent-sdk
+stateless: true
+hardened: true
+quota_recovery: true

@@ -215,6 +215,38 @@ suite = {"backend": "codex-cli"}
 assert grind.daybreak_requirements(suite, "off") == \
     {"backend": "codex-cli", "daybreak": False}
 assert suite == {"backend": "codex-cli"}, suite
+
+# --gateway puts a profile in the place of the suite's block; without it the
+# suite's own (codex-gate, with --daybreak) is untouched.
+assert grind.gateway_requirements(suite, None) is suite
+claude = grind.gateway_requirements(suite, "claude")
+assert claude["backend"] == "claude-agent-sdk" and claude["hardened"] is True, claude
+for bad in ("nosuch", "../scenarios/core", ""):
+    try:
+        got = grind.gateway_requirements(suite, bad)
+    except SystemExit:
+        assert bad
+    else:
+        assert not bad and got is suite, bad
+
+# What the service did during a scenario decides whether it measured the model.
+def seen(models, stops=None, tools=()):
+    return {"models_served": models, "stop_reasons": stops or {},
+            "foreign_tools": list(tools)}
+faults = grind.gateway_trial_faults
+M = "claude-mythos-5-2"
+assert faults({}, {}, M) == []
+assert faults(seen({M: 1}), seen({M: 9}, {"end_turn": 1}), M) == []
+assert faults(seen({}), seen({M + "-20261201": 3}), M) == []
+assert faults(seen({"other": 4}), seen({"other": 4, M: 2}), M) == []
+assert "another model" in faults(seen({}), seen({M: 5, "claude-opus-5-5": 1}), M)[0]
+assert "another model" in faults(seen({}), seen({M + "-mini": 1}), M)[0]
+assert "refused 1" in faults(seen({M: 1}), seen({M: 2}, {"refusal": 1}), M)[0]
+assert faults(seen({M: 1}, {"refusal": 1}), seen({M: 2}, {"refusal": 1}), M) == []
+assert "answered nothing" in faults(seen({M: 1}), seen({M: 1}), M)[0]
+assert "restarted" in faults(seen({M: 9}), seen({M: 1}), M)[0]
+assert "did not report" in faults(seen({M: 1}), {}, M)[0]
+assert "Bash" in faults(seen({}), seen({M: 1}, None, ["Bash"]), M)[0]
 assert grind.daybreak_requirements({"daybreak": True}, "on") == {"daybreak": True}
 try:
     grind.daybreak_requirements({"daybreak": True}, "off")
