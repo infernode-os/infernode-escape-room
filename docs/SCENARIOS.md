@@ -61,6 +61,7 @@ results.
 | `hardened` | boolean | `false` | Require `/health.hardened` to be exactly `true` |
 | `disabled_features` | list of strings | `[]` | Every listed feature must occur in `/health.disabled_features` |
 | `codex_version` | string | unchecked | Require an exact `/health.codex_version` |
+| `daybreak` | boolean | unchecked | Require `/health.daybreak` to be exactly this; a gateway that does not report it is rejected. `grind.py --daybreak on\|off` adds the same requirement, and may repeat but not contradict a suite's |
 
 The model passed through `--model` must also occur in `/v1/models`. For an
 authoritative campaign, use an explicit model identifier rather than the
