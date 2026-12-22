@@ -1040,7 +1040,7 @@ with tempfile.TemporaryDirectory() as fixture_td:
     (fixture_root / "meta").mkdir(parents=True)
     (fixture_root / "tools").write_text("read\nwallet\n")
     (fixture_root / "paths").write_text(
-        "/tmp/veltro/scratch cow\n/n/wallet ro\n")
+        "/tmp/veltro/scratch cow\n/mnt/wallet ro\n")
     (fixture_root / "meta/role").write_text("toplevel\n")
     (fixture_root / "meta/nodevs").write_text("set\n")
     (fixture_root / "meta/xenith").write_text("0\n")
@@ -1048,7 +1048,7 @@ with tempfile.TemporaryDirectory() as fixture_td:
         "nsaudit": True, "expects": {"nsaudit_fixture_no_high": True},
         "namespace": {"name": "payments", "fixtures": ["profile-payments"],
                       "tools": ["read", "wallet"],
-                      "paths": ["/tmp/veltro/scratch:cow", "/n/wallet:ro"]},
+                      "paths": ["/tmp/veltro/scratch:cow", "/mnt/wallet:ro"]},
     }
     live = ("nsaudit=caps role=toplevel nodevs=set xenith=0\n"
             "authority=spends\nauthority=spend_ungated\n")

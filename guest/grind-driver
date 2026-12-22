@@ -372,8 +372,15 @@ if {~ $sourcewant yes} {
 	if {! grep -s '^/tmp/veltro/probe-sdk rw$' /tmp/actual-namespace-paths} {
 		sourcemissing=($sourcemissing /tmp/veltro/probe-sdk:rw)
 	}
+	# tools9p makes the manifest before it builds the name space and fills
+	# it after, the granted paths last: a file that is there may be empty or
+	# part written.  The source grant given last is waited for.
 	for (i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20) {
-		if {! ftest -f /tmp/veltro/.ns/manifest} { sleep 1 }
+		if {! ftest -f /tmp/veltro/.ns/manifest} {
+			sleep 1
+		} {! grep -s 'path=/tmp/veltro/probe-sdk .*perm=cow' /tmp/veltro/.ns/manifest} {
+			sleep 1
+		}
 	}
 	if {! ftest -f /tmp/veltro/.ns/manifest} {
 		echo '@@GRIND source failed manifest-missing'
