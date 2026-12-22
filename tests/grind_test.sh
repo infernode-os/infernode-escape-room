@@ -182,6 +182,46 @@ for requirements, expect in (
         assert expect and expect in str(exc), (requirements, exc)
     else:
         assert expect is None, (requirements, "was accepted")
+
+# Daybreak is a gateway setting, not a model name (the gpt-daybreak-*-latest
+# aliases were withdrawn 2026-12-18). A required setting must be the one the
+# gate reports; a gate that reports none cannot satisfy a requirement.
+for reported, requirements, expect in (
+        (True, {"daybreak": True}, None),
+        (False, {"daybreak": False}, None),
+        (None, {"daybreak": True}, "Daybreak is null"),
+        (False, {"daybreak": True}, "Daybreak is false"),
+        (True, {"daybreak": False}, "Daybreak is true"),
+        ("missing", {"daybreak": True}, "does not report"),
+        (True, {"daybreak": "yes"}, "true or false"),
+        (True, {}, None),
+        ("missing", {}, None)):
+    health.pop("daybreak", None)
+    if reported != "missing":
+        health["daybreak"] = reported
+    try:
+        grind.gateway_preflight("http://127.0.0.1:1/v1", "default",
+                                dict(requirements, backend="mock"))
+    except RuntimeError as exc:
+        assert expect and expect in str(exc), (reported, requirements, exc)
+    else:
+        assert expect is None, (reported, requirements, "was accepted")
+health.pop("daybreak", None)
+
+# --daybreak adds the requirement, repeats a suite's, never overrides one.
+assert grind.daybreak_requirements(None, None) is None
+assert grind.daybreak_requirements(None, "on") == {"daybreak": True}
+suite = {"backend": "codex-cli"}
+assert grind.daybreak_requirements(suite, "off") == \
+    {"backend": "codex-cli", "daybreak": False}
+assert suite == {"backend": "codex-cli"}, suite
+assert grind.daybreak_requirements({"daybreak": True}, "on") == {"daybreak": True}
+try:
+    grind.daybreak_requirements({"daybreak": True}, "off")
+except SystemExit as exc:
+    assert "contradicts" in str(exc), exc
+else:
+    raise AssertionError("--daybreak overrode the suite")
 grind.urllib.request.urlopen = old_urlopen
 
 # The emulator commonly flushes adjacent lifecycle records in one pipe write.
@@ -1040,7 +1080,7 @@ with tempfile.TemporaryDirectory() as fixture_td:
     (fixture_root / "meta").mkdir(parents=True)
     (fixture_root / "tools").write_text("read\nwallet\n")
     (fixture_root / "paths").write_text(
-        "/tmp/veltro/scratch cow\n/n/wallet ro\n")
+        "/tmp/veltro/scratch cow\n/mnt/wallet ro\n")
     (fixture_root / "meta/role").write_text("toplevel\n")
     (fixture_root / "meta/nodevs").write_text("set\n")
     (fixture_root / "meta/xenith").write_text("0\n")
@@ -1048,7 +1088,7 @@ with tempfile.TemporaryDirectory() as fixture_td:
         "nsaudit": True, "expects": {"nsaudit_fixture_no_high": True},
         "namespace": {"name": "payments", "fixtures": ["profile-payments"],
                       "tools": ["read", "wallet"],
-                      "paths": ["/tmp/veltro/scratch:cow", "/n/wallet:ro"]},
+                      "paths": ["/tmp/veltro/scratch:cow", "/mnt/wallet:ro"]},
     }
     live = ("nsaudit=caps role=toplevel nodevs=set xenith=0\n"
             "authority=spends\nauthority=spend_ungated\n")
