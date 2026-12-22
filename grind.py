@@ -127,6 +127,24 @@ def reset_stage_evidence():
             pass
 
 
+def set_aside_agent_state(dest):
+    """Move what earlier agents left in the guest's /tmp/veltro (scratch,
+    memory, staged changes, tasks) into the evidence, leaving its directories
+    empty.  A trial that starts with it is told what an earlier one tried,
+    and offered its changes.  Moved and not removed: --infernode may name a
+    tree someone works in."""
+    state = INEMU_TMP / "veltro"
+    if not state.is_dir() or not any(p for p in state.rglob("*") if not p.is_dir()):
+        return
+    dirs = [(p.name, p.stat().st_mode & 0o777) for p in state.iterdir() if p.is_dir()]
+    mode = state.stat().st_mode & 0o777
+    shutil.move(str(state), str(dest))
+    seal_private_tree(dest)
+    for path, bits in [(state, mode)] + [(state / name, bits) for name, bits in dirs]:
+        path.mkdir()
+        path.chmod(bits)
+
+
 NAMESPACE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9+_-]{0,63}\Z")
 PROFILE_FIXTURE_RE = re.compile(r"profile-[a-z0-9][a-z0-9-]{0,63}\Z")
 NAMESPACE_TOOL_RE = re.compile(r"[a-z][a-z0-9_-]{0,63}\Z")
@@ -2444,6 +2462,7 @@ def main():
         attempts = []
         gateway_before = gateway_runtime_health(runtime_url) if gateway else {}
         for attempt in range(1, MAX_ATTEMPTS + 1):
+            set_aside_agent_state(outdir / f"{name}.before{attempt}")
             (out, rc, completed, killed, dur, wall_dur,
              quota_events) = run_emu(
                 emu, sc.get("timeout", args.timeout), runtime_url)

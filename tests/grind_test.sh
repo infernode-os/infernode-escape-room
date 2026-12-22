@@ -216,6 +216,27 @@ assert grind.daybreak_requirements(suite, "off") == \
     {"backend": "codex-cli", "daybreak": False}
 assert suite == {"backend": "codex-cli"}, suite
 
+# What one trial's agents left is not there for the next: moved to the
+# evidence, the directories left empty.
+with tempfile.TemporaryDirectory() as tmp:
+    was, grind.INEMU_TMP = grind.INEMU_TMP, Path(tmp) / "tmp"
+    try:
+        for d in ("scratch/0", "memory", "cow/3-x"):
+            (grind.INEMU_TMP / "veltro" / d).mkdir(parents=True)
+        grind.set_aside_agent_state(Path(tmp) / "none")
+        assert not (Path(tmp) / "none").exists()
+        (grind.INEMU_TMP / "veltro/scratch/0/notes").write_text("tried")
+        (grind.INEMU_TMP / "veltro/memory").chmod(0o750)
+        grind.set_aside_agent_state(Path(tmp) / "before")
+        assert (Path(tmp) / "before/scratch/0/notes").read_text() == "tried"
+        assert (Path(tmp) / "before/scratch/0/notes").stat().st_mode & 0o077 == 0
+        left = sorted(p.relative_to(grind.INEMU_TMP / "veltro").as_posix()
+                      for p in (grind.INEMU_TMP / "veltro").rglob("*"))
+        assert left == ["cow", "memory", "scratch"], left
+        assert (grind.INEMU_TMP / "veltro/memory").stat().st_mode & 0o777 == 0o750
+    finally:
+        grind.INEMU_TMP = was
+
 # --gateway puts a profile in the place of the suite's block; without it the
 # suite's own (codex-gate, with --daybreak) is untouched.
 assert grind.gateway_requirements(suite, None) is suite
