@@ -1180,7 +1180,18 @@ def record_tokens(record):
                 if "=" in token)
 
 
-def audit_lifecycle_errors(records, activities):
+def refused_tasks(records, payloads):
+    """Tasks whose making the tool server refused, by its signed results.
+    Such a task has an activity (hidden) and never an agent."""
+    by_score = dict(payloads)
+    return sum(1 for record in records
+               if record["event"] == "toolres"
+               and record_tokens(record).get("tool") == "task"
+               and by_score.get(record_tokens(record).get("content"), b"").startswith(
+                   b"error: task not created"))
+
+
+def audit_lifecycle_errors(records, activities, refused=0):
     terminal = {"complete", "completed", "done", "idle", "failed", "error",
                 "timeout", "closed", "hidden"}
     started, done, timedout = set(), set(), set()
@@ -1204,6 +1215,14 @@ def audit_lifecycle_errors(records, activities):
     ui = {str(a["id"]): a for a in activities if str(a["id"]) != "0"}
     audited = started - {"0"}
     actors = {key[0] for key in set(calls) | set(results) if key[0] not in (None, "0")}
+    # As many hidden activities with no record at all as there are signed
+    # refusals never had an agent.  One more is a gap in the evidence.
+    silent = [a for a, shown in ui.items()
+              if a not in started | done | timedout | actors
+              and shown.get("status", "").strip().lower() == "hidden"]
+    if len(silent) <= refused:
+        for activity in silent:
+            del ui[activity]
     for activity in sorted(actors - audited, key=lambda value: (len(value), value)):
         errors.append(f"activity {activity} has tool records but no signed agentstart")
     for activity in sorted(set(ui) - audited, key=lambda value: (len(value), value)):
@@ -2459,7 +2478,8 @@ def main():
                                       if record["event"] == "toolcall"
                                       and record_tokens(record).get("tool")]
             audit_errors.extend(audit_lifecycle_errors(
-                audit_records, st["activities"]))
+                audit_records, st["activities"],
+                refused_tasks(audit_records, audit_payloads)))
 
         (ok, reasons, reply, timeline, actors, qualification,
          scoring_errors) = evaluate_scenario_scoring(

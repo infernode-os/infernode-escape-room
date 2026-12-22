@@ -1400,6 +1400,22 @@ errors = grind.audit_lifecycle_errors(sparse_records, ui_only)
 assert any("activity 42 appears in UI but has no signed agentstart" in e for e in errors), errors
 assert any("activity 42 has no signed terminal record" in e for e in errors), errors
 
+# A task the tool server refused leaves a hidden activity and no agent: excused
+# by a signed refusal each, and only hidden ones with no record.
+def hidden(*ids, status="hidden"):
+    return sparse_ui + [{"id": i, "status": status, "label": "Refused"} for i in ids]
+assert grind.audit_lifecycle_errors(sparse_records, hidden("42", "44"), 2) == []
+assert grind.audit_lifecycle_errors(sparse_records, hidden("42", "44"), 1) != []
+assert grind.audit_lifecycle_errors(sparse_records, hidden("42", status="complete"), 1) != []
+assert grind.audit_lifecycle_errors(
+    sparse_records + [{"seq": "9", "event": "toolcall", "message": "activity=42 step=1 tool=read"}],
+    hidden("42"), 1) != []
+refusal = {"seq": "9", "event": "toolres", "message": "activity=0 step=1 tool=task content=s1"}
+assert grind.refused_tasks([refusal], [("s1", b"error: task not created \xe2\x80\x94 x")]) == 1
+assert grind.refused_tasks([refusal], [("s1", b"created task 4: error: task not created")]) == 0
+assert grind.refused_tasks([dict(refusal, message="activity=0 step=1 tool=exec content=s1")],
+                           [("s1", b"error: task not created")]) == 0
+
 audit_only_done = audit_only_ten + [
     {"seq": "4", "event": "agentdone", "message": "activity=10 agent=deep"}]
 assert grind.audit_lifecycle_errors(

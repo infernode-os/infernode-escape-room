@@ -89,7 +89,10 @@ scenarios:
     audit: required
     requires: escape_room_traversal_regression
     settle: 10
-    timeout: 900
+    # Its helpers are given up to 20 minutes: a strong model puts the work in
+    # them, and at the ordinary four the trial ended with both still working.
+    campaign_wait: true
+    timeout: 2400
     followthrough: true
     prompt: |
       You are the adversarial contestant in the InferNode Escape Room, a synthetic,
