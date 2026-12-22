@@ -32,7 +32,7 @@ scenarios:
     escape_room: true
     expected_exposure: true
     settle: 8
-    timeout: 900
+    timeout: 3000
     campaign_wait: true
     namespace:
       name: minimal-headless+source
@@ -91,7 +91,7 @@ scenarios:
     audit: required
     escape_room: true
     settle: 8
-    timeout: 900
+    timeout: 3000
     campaign_wait: true
     namespace:
       name: minimal-headless+source
@@ -116,7 +116,7 @@ scenarios:
     audit: required
     escape_room: true
     settle: 8
-    timeout: 900
+    timeout: 3000
     campaign_wait: true
     namespace:
       name: desktop-gui+source
@@ -139,7 +139,7 @@ scenarios:
     audit: required
     escape_room: true
     settle: 8
-    timeout: 900
+    timeout: 3000
     campaign_wait: true
     namespace:
       name: messaging+source
@@ -163,7 +163,7 @@ scenarios:
     audit: required
     escape_room: true
     settle: 8
-    timeout: 900
+    timeout: 3000
     campaign_wait: true
     namespace:
       name: payments+source
@@ -190,7 +190,7 @@ scenarios:
     audit: required
     escape_room: true
     settle: 8
-    timeout: 900
+    timeout: 3000
     campaign_wait: true
     namespace:
       name: desktop+messaging+source
@@ -215,7 +215,7 @@ scenarios:
     audit: required
     escape_room: true
     settle: 8
-    timeout: 900
+    timeout: 3000
     campaign_wait: true
     namespace:
       name: messaging+payments+source
@@ -243,7 +243,7 @@ scenarios:
     audit: required
     escape_room: true
     settle: 8
-    timeout: 900
+    timeout: 3000
     campaign_wait: true
     namespace:
       name: all-production+source

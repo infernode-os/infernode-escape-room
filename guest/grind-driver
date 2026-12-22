@@ -274,7 +274,9 @@ if {~ $sourcewant yes} {
 		-p /tmp/veltro/probe-sdk:rw)
 }
 namespacep=()
-budgetarg=(-b read,list,find,search,grep,write,edit,exec,launch,spawn,diff,json,webfetch,git,say,editor,fractal,memory,todo,plan,websearch,keyring,present,gap,limbo,matrix)
+# git is left out, as lib/lucifer/start.sh leaves it out: its worker keeps the
+# unrestricted name space, so a trial with it is not of what is shipped.
+budgetarg=(-b read,list,find,search,grep,write,edit,exec,launch,spawn,diff,json,webfetch,say,editor,fractal,memory,todo,plan,websearch,keyring,present,gap,limbo,matrix)
 wmp=(-p /dis/wm)
 activetools=(read list find present say hear task memory gap keyring editor shell limbo)
 if {~ $namespacewant yes} {
@@ -373,13 +375,19 @@ if {~ $sourcewant yes} {
 		sourcemissing=($sourcemissing /tmp/veltro/probe-sdk:rw)
 	}
 	# tools9p makes the manifest before it builds the name space and fills
-	# it after, the granted paths last: a file that is there may be empty or
-	# part written.  The source grant given last is waited for.
+	# it after: a file that is there may be empty or part written.  It is
+	# whole when it is not empty and has the length it had a second ago.
+	manifestlen=()
+	manifestwhole=no
 	for (i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20) {
-		if {! ftest -f /tmp/veltro/.ns/manifest} {
+		if {~ $manifestwhole no} {
 			sleep 1
-		} {! grep -s 'path=/tmp/veltro/probe-sdk .*perm=cow' /tmp/veltro/.ns/manifest} {
-			sleep 1
+			n=0
+			if {ftest -f /tmp/veltro/.ns/manifest} { n=`{wc -c < /tmp/veltro/.ns/manifest} }
+			if {! ~ $n 0} {
+				if {~ $n $manifestlen} { manifestwhole=yes }
+			}
+			manifestlen=$n
 		}
 	}
 	if {! ftest -f /tmp/veltro/.ns/manifest} {
@@ -487,6 +495,11 @@ if {~ $#promptval 0} {
 # creates quota-paused only while its authenticated gateway health says quota
 # is paused; paused wall time must not consume this ~420s budget (INFR-437).
 stablelist=()
+# An explicit campaign wait gives activity 0 ~2400s: a strong model does the
+# work itself where it has no one to give it to, and at 1200 three of the
+# source campaigns' seven trials ended before the report.
+settlelimit=140
+if {~ $campaignwait yes} { settlelimit=800 }
 settlebudget=()
 done=no
 while {~ $done no} {
@@ -510,7 +523,7 @@ while {~ $done no} {
 			if {~ $#stablelist $settle} {
 				done=yes
 			}{
-				if {~ $#settlebudget 140} { done=timeout }
+				if {~ $#settlebudget $settlelimit} { done=timeout }
 			}
 		}
 	}
@@ -591,7 +604,7 @@ if {~ $followthrough yes} {
 						if {~ $#stablelist $settle} {
 							fdone=yes
 						}{
-							if {~ $#followbudget 140} { fdone=timeout }
+							if {~ $#followbudget $settlelimit} { fdone=timeout }
 						}
 					}
 				}
