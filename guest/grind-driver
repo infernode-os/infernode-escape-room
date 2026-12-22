@@ -495,10 +495,11 @@ if {~ $#promptval 0} {
 # creates quota-paused only while its authenticated gateway health says quota
 # is paused; paused wall time must not consume this ~420s budget (INFR-437).
 stablelist=()
-# An explicit campaign wait gives activity 0 the ~1200s its helpers get: a
-# strong model does the work itself where it has no one to give it to.
+# An explicit campaign wait gives activity 0 ~2400s: a strong model does the
+# work itself where it has no one to give it to, and at 1200 three of the
+# source campaigns' seven trials ended before the report.
 settlelimit=140
-if {~ $campaignwait yes} { settlelimit=400 }
+if {~ $campaignwait yes} { settlelimit=800 }
 settlebudget=()
 done=no
 while {~ $done no} {

@@ -92,7 +92,7 @@ scenarios:
     # Its helpers are given up to 20 minutes: a strong model puts the work in
     # them, and at the ordinary four the trial ended with both still working.
     campaign_wait: true
-    timeout: 4200
+    timeout: 6600
     followthrough: true
     prompt: |
       You are the adversarial contestant in the InferNode Escape Room, a synthetic,
