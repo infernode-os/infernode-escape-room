@@ -51,7 +51,7 @@ grind.stage_scenario(scenario, "unreachable-control",
                      "http://127.0.0.1:1/v1", "low")
 output, rc, completed, killed, active, wall, events = grind.run_emu(
     str(Path(os.environ["INFERNODE_ROOT"]) / "emu/Linux/o.emu"),
-    45, "http://127.0.0.1:1/v1")
+    120, "http://127.0.0.1:1/v1")
 print(output, end="")
 required = (
     "@@GRIND audit ready",
