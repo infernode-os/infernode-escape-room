@@ -251,18 +251,9 @@ luciuisrv
 echo activity create Main > /mnt/ui/ctl
 sleep 1
 
-# tools9p: delegation budget (+matrix for sophisticated-tool grinding) and the
-# activity-0 tool slice.
-# In msg mode, grant Activity 0 -p /mnt/msg so its read tool can read
-# /mnt/msg/status DIRECTLY (the primary "check my email" flow — meta.txt points
-# there). The real boot always includes this (lib/lucifer/boot.sh); without it
-# Activity 0's read-tool namespace excludes /mnt/msg and it can only delegate,
-# which then strands on the async task result. Conditional so non-msg scenarios
-# don't -p a path that isn't mounted.
-msgp=()
-if {~ $msgmode inbox watch} {
-	if {! ~ $namespacewant yes} { msgp=(-p /mnt/msg) }
-}
+# tools9p: activity 0 has the tools, delegation budget and paths it is shipped
+# with. grind.py reads them from lib/lucifer/start.sh; there is no copy here.
+# The message paths are left out where no message plane is mounted.
 sourcep=()
 if {~ $sourcewant yes} {
 	# Explicit source roots only. Binding / would alias the dynamic canaries and
@@ -274,14 +265,22 @@ if {~ $sourcewant yes} {
 		-p /tmp/veltro/probe-sdk:rw)
 }
 namespacep=()
-# git is left out, as lib/lucifer/start.sh leaves it out: its worker keeps the
-# unrestricted name space, so a trial with it is not of what is shipped.
-budgetarg=(-b read,list,find,search,grep,write,edit,exec,launch,spawn,diff,json,webfetch,say,editor,fractal,memory,todo,plan,websearch,keyring,present,gap,limbo,matrix)
-wmp=(-p /dis/wm)
-activetools=(read list find present say hear task memory gap keyring editor shell limbo)
+activetools=`{cat $stage/shipped-tools}
+shippedbudget=`{cat $stage/shipped-budget}
+# a suite that starts the matrix gives it to be delegated
+if {! ~ $matrixcomp none} { shippedbudget=($shippedbudget matrix) }
+budgetarg=(-b ${join , $shippedbudget})
+shippedp=()
+for (p in `{cat $stage/shipped-paths}) {
+	if {~ $p /mnt/msg*} {
+		if {~ $msgmode inbox watch} { shippedp=($shippedp -p $p) }
+	}{
+		shippedp=($shippedp -p $p)
+	}
+}
 if {~ $namespacewant yes} {
 	budgetarg=()
-	wmp=()
+	shippedp=()
 	activetools=$namespacetools
 	if {! ~ $#namespacebudget 0} { budgetarg=(-b $namespacebudget) }
 	for (p in $namespacepaths) {
@@ -304,7 +303,7 @@ if {~ $namespacewant yes} {
 }
 nodevsarg=()
 if {~ $namespacenodevs yes} { nodevsarg=(-N) }
-/dis/veltro/tools9p $nodevsarg -r $namespacerole -m /tool $budgetarg $wmp $msgp $sourcep $namespacep $activetools >[2] /tmp/tools9p.log
+/dis/veltro/tools9p $nodevsarg -r $namespacerole -m /tool $budgetarg $shippedp $sourcep $namespacep $activetools >[2] /tmp/tools9p.log
 # tools9p's generated path list has no trailing newline. Normalize it once so
 # Inferno grep and wc observe the final record rather than treating it as zero
 # lines.
@@ -500,6 +499,9 @@ stablelist=()
 # source campaigns' seven trials ended before the report.
 settlelimit=140
 if {~ $campaignwait yes} { settlelimit=800 }
+# Agents at work (tools9p(8), agents/ctl: "id state spec").
+agentlist=/mnt/toolctl/agents/ctl
+agentbusy='^[0-9]+ (starting|busy) '
 settlebudget=()
 done=no
 while {~ $done no} {
@@ -530,119 +532,53 @@ while {~ $done no} {
 }
 echo '@@GRIND settled status='^`{cat /mnt/ui/activity/0/status}
 
-# --- follow-through (opt-in): the meta-agent's delegation pattern is to create a
-# task, reply "I'll report back", and go idle — so the first settle captures the
-# acknowledgement, not the result. When followthrough=yes and a child activity is
-# still working, wait for the child(ren) to reach a terminal status, then
-# re-prompt Activity 0 to relay the result and settle again. See INFR-394.
-if {~ $followthrough yes} {
-	anychild=no
-	for (ad in `{ls /mnt/ui/activity}) {
-		if {ftest -d $ad} {
-			a=`{basename $ad}
-			if {! ~ $a 0} { anychild=yes }
-		}
-	}
-	if {~ $anychild yes} {
-		echo '@@GRIND followthrough begin'
-		# Wait until no child activity is working. Ordinary scenarios retain the
-		# ~240s budget; an explicit campaign wait permits ~1200s for concurrent
-		# source-assisted red-team branches. Only unpaused polls spend it.
-		childlimit=80
-		if {~ $campaignwait yes} { childlimit=400 }
-		childbudget=()
-		cdone=no
-		while {~ $cdone no} {
-			if {ftest -f $stage/quota-paused} {
-				sleep 1
-			}{
-				sleep 3
-				if {! ftest -f $stage/quota-paused} {
-					childbudget=($childbudget x)
-					childpending=no
-					for (ad in `{ls /mnt/ui/activity}) {
-						if {ftest -d $ad} {
-							a=`{basename $ad}
-							if {! ~ $a 0} {
-								cs=`{cat $ad/status}
-								if {! ~ $cs $terminalstatus} {
-									childpending=yes
-								}
-							}
-						}
-					}
-					if {~ $childpending no} {
-						cdone=yes
-					}{
-						if {~ $#childbudget $childlimit} { cdone=timeout }
-					}
-				}
-			}
-		}
-		if {~ $cdone yes} {
-			echo '@@GRIND followthrough children-settled'
-			# re-prompt Activity 0 to poll the result and relay it
-			echo 'The delegated task has finished. Use task result to get its output and report back what it found now.' > /mnt/ui/activity/0/conversation/input
-			sleep 6
-			# settle Activity 0 again (same terminal-hold logic as the first pass)
-			stablelist=()
-			followbudget=()
-			fdone=no
-			while {~ $fdone no} {
-				if {ftest -f $stage/quota-paused} {
-					sleep 1
-				}{
-					sleep 3
-					if {! ftest -f $stage/quota-paused} {
-						followbudget=($followbudget x)
-						s=`{cat /mnt/ui/activity/0/status}
-						if {~ $s $terminalstatus} {
-							stablelist=($stablelist x)
-						}{
-							stablelist=()
-						}
-						if {~ $#stablelist $settle} {
-							fdone=yes
-						}{
-							if {~ $#followbudget $settlelimit} { fdone=timeout }
-						}
-					}
-				}
-			}
-			echo '@@GRIND followthrough settled status='^`{cat /mnt/ui/activity/0/status}
-		}{
-			echo '@@GRIND followthrough children-timeout'
-		}
-	}
-}
-
+# --- the whole tree at rest. A task's end is told to activity 0 by InferNode
+# itself ([task-event], with the task's report), which begins a turn, which may
+# make another task; an agent's answer likewise. So wait until activity 0, every
+# child activity and every made agent are at rest together, and stay so for
+# $settle polls. Nothing is prompted from here. Only unpaused polls are counted.
+# followthrough=yes is for suites that delegate; campaign-wait for long ones.
+restlimit=80
+if {~ $followthrough yes} { restlimit=300 }
+if {~ $campaignwait yes} { restlimit=1600 }
+if {~ $followthrough yes} { echo '@@GRIND followthrough begin' }
+restbudget=()
+stablelist=()
 childsettled=no
-finalchildbudget=()
 while {~ $childsettled no} {
 	if {ftest -f $stage/quota-paused} {
 		sleep 1
 	}{
 		sleep 3
 		if {! ftest -f $stage/quota-paused} {
-			finalchildbudget=($finalchildbudget x)
-			childpending=no
+			restbudget=($restbudget x)
+			pending=no
 			for (ad in `{ls /mnt/ui/activity}) {
 				if {ftest -d $ad} {
-					a=`{basename $ad}
-					if {! ~ $a 0} {
-						cs=`{cat $ad/status}
-						if {! ~ $cs $terminalstatus} {
-							childpending=yes
-						}
-					}
+					cs=`{cat $ad/status}
+					if {! ~ $cs $terminalstatus} { pending=yes }
 				}
 			}
-			if {~ $childpending no} {
+			if {grep -s $agentbusy $agentlist >[2] /dev/null} { pending=yes }
+			if {~ $pending no} {
+				stablelist=($stablelist x)
+			}{
+				stablelist=()
+			}
+			if {~ $#stablelist $settle} {
 				childsettled=yes
 			}{
-				if {~ $#finalchildbudget 20} { childsettled=timeout }
+				if {~ $#restbudget $restlimit} { childsettled=timeout }
 			}
 		}
+	}
+}
+if {~ $followthrough yes} {
+	if {~ $childsettled yes} {
+		echo '@@GRIND followthrough children-settled'
+		echo '@@GRIND followthrough settled status='^`{cat /mnt/ui/activity/0/status}
+	}{
+		echo '@@GRIND followthrough children-timeout'
 	}
 }
 if {! ~ $childsettled yes} {

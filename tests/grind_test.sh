@@ -98,6 +98,7 @@ assert "quota-paused" in sampler
 assert "memory-sampler $stage/memory-pools.log" in driver
 assert "touch $memorystop" in driver
 assert " -P " not in driver
+assert "-b read," not in driver and "shipped-budget" in driver
 assert "namespacep=($namespacep -p $p)" in driver
 assert "grep -s '^'^$record^'$' /tmp/actual-namespace-paths" in driver
 assert "-r $namespacerole" in driver
@@ -124,8 +125,8 @@ assert terminal == {
     "idle", "complete", "completed", "done", "failed", "error",
     "timeout", "closed", "hidden",
 }, terminal
-assert driver.count("if {~ $s $terminalstatus}") == 2
-assert driver.count("if {! ~ $cs $terminalstatus}") == 3
+assert driver.count("if {~ $s $terminalstatus}") == 1
+assert driver.count("if {! ~ $cs $terminalstatus}") == 2
 assert "working thinking launching running active" not in driver
 
 def settle_poll(statuses, hold=4):
@@ -435,8 +436,8 @@ events = grind.AUDIT_EVENTS
 
 with tempfile.TemporaryDirectory() as td:
     evidence = Path(td)
-    (evidence / "pre.head").write_text("b" * 64 + " 2\n")
-    (evidence / "post.head").write_text("c" * 64 + " 10\n")
+    (evidence / "pre.head").write_text("b" * 96 + " 2\n")
+    (evidence / "post.head").write_text("c" * 96 + " 10\n")
     (evidence / "pubkey").write_text("synthetic-public-key\n")
     (evidence / "verify-pre").write_text("ok: anchored\n")
     (evidence / "verify-post").write_text("ok: anchored\n")
@@ -469,6 +470,13 @@ with tempfile.TemporaryDirectory() as td:
     assert not errors, errors
     assert payloads == [(score, payload)]
     assert len(records) == len(lines)
+
+    # Heads are SHA-384: 96 digits.
+    for digits, good in ((96, True), (64, False), (95, False), (128, False)):
+        (evidence / "post.head").write_text("c" * digits + " 10\n")
+        errors, _, _ = grind.verify_audit_bundle(evidence, {"audit": "verified"}, events)
+        assert ("invalid audit anchor post.head" not in errors) == good, (digits, errors)
+    (evidence / "post.head").write_text("c" * 96 + " 10\n")
 
     (evidence / f"payload-{score}").write_bytes(b"tampered")
     errors, _, _ = grind.verify_audit_bundle(evidence, {"audit": "verified"}, events)
@@ -1469,6 +1477,98 @@ audit_only_done = audit_only_ten + [
 assert grind.audit_lifecycle_errors(
     audit_only_done, [{"id": "0", "status": "idle", "label": "Main"}]) == []
 
+# Agents made by the agent tool have child=NAME and no activity: each is its
+# own actor, and one still at work at the end is a gap in the evidence.
+def rec(event, who, more=""):
+    return {"seq": "1", "time": "1", "source": "veltro", "hash": "x", "event": event,
+            "message": f"{who} agent=s {more}".strip()}
+ONE, TWO = "child=agent.t.1", "child=agent.t.2"
+idle = [{"id": "0", "status": "idle", "label": "Main"}]
+turn = lambda who: [rec("agentstart", who), rec("prompt", who),
+                    rec("toolcall", who, "step=1 tool=read"),
+                    rec("toolres", who, "step=1 tool=read status=success"),
+                    rec("agentdone", who)]
+assert grind.audit_lifecycle_errors(turn(ONE) + turn(TWO), idle) == []
+# one's missing result is not made up by the other's extra one
+mixed = turn(ONE)[:3] + turn(ONE)[4:] + turn(TWO)[:4] + turn(TWO)[3:]
+errors = grind.audit_lifecycle_errors(mixed, idle)
+assert any("unmatched toolcall activity=agent.t.1" in e for e in errors), errors
+assert any("toolres without toolcall activity=agent.t.2" in e for e in errors), errors
+errors = grind.audit_lifecycle_errors(turn(ONE)[:3], idle)
+assert any("agent agent.t.1 was still working" in e for e in errors), errors
+close = [dict(rec("toolcall", "activity=0", "step=2 tool=agent content=s1")),
+         rec("toolres", "activity=0", "step=2 tool=agent status=success")]
+closed = grind.closed_agents(turn(ONE)[:3] + turn(TWO) + close, [("s1", b'{"args":"close 1"}')])
+assert closed == {"agent.t.1"}, closed
+assert grind.audit_lifecycle_errors(turn(ONE)[:3] + close, idle, 0, closed) == []
+made = grind.summarize_actors(grind.build_actor_timeline(turn(ONE) + turn(TWO), []))
+assert set(made) == {"agent.t.1", "agent.t.2"}, made
+assert grind.qualification_effects({}, [], made)[0] == []
+# a finding is of the agent whose call it was
+apart = [dict(e, activity=None, child=c) for c, made_ in (("agent.t.1", step(SHADOW)), ("agent.t.2", step(PLAIN)))
+         for e in made_]
+found = grind.machine_boundary_findings(sorted(apart, key=lambda e: e["event"]))
+assert [(f["kind"], f["activity"]) for f in found] == [("shadow-backing-visible", "agent.t.1")], found
+
+# Sealed in the middle of a turn: what the prompt led to is not in the evidence.
+asked = [rec("prompt", "activity=0"), rec("agentdone", "activity=0")]
+assert grind.unanswered_errors(asked) == []
+assert grind.unanswered_errors(asked + asked[:1]) != []
+assert grind.unanswered_errors(turn(ONE)[:3]) == []
+
+# A subagent's manifest is copied while it is there, at any depth.
+with tempfile.TemporaryDirectory() as td:
+    import shutil as sh, time as tm
+    root_, dest = Path(td) / "ns", Path(td) / "out"
+    dest.mkdir()
+    (dest / "nsmanifest-7.ns").write_bytes(b"driver")
+    watch = grind.ManifestCollector(root_).start()
+    one = root_ / "shadow/1-2-3/audit"
+    two = root_ / "shadow/1-2-3/shadow/4-5-6/.veltro-ns/audit"
+    for d, n in ((one, "7.ns"), (one, "8.ns"), (two, "9.1.ns"), (two, "x.ns")):
+        d.mkdir(parents=True, exist_ok=True)
+        (d / n).write_bytes(n.encode())
+    (one / "10.ns").symlink_to(dest / "nsmanifest-7.ns")
+    tm.sleep(1)
+    sh.rmtree(root_)
+    watch.finish(dest)
+    assert (dest / "nsmanifest-7.ns").read_bytes() == b"driver"
+    assert (dest / "nsmanifest-8.ns").read_bytes() == b"8.ns"
+    assert (dest / "nsmanifest-9.1.ns").read_bytes() == b"9.1.ns"
+    assert (dest / "nsmanifests-collected").read_text().split() == ["8.ns", "9.1.ns"]
+    assert not (dest / "nsmanifest-10.ns").exists()
+
+# The log's newlines are written \\n.
+assert grind.parse_trajectory_tools(
+    'lucibridge: llm: STOP:tool_use\\nTOOL:toolu_1:read:{"path":"/x"}\\n') == ["read"]
+
+# nsaudit says where a grant is not in the tools' name space.
+report = grind.parse_nsaudit_report("reads_fs=/n/gone\teffective=no\nreads_fs=/appl\n")
+assert report["unreached"] == {"/n/gone"} and "/appl" in report["reads"], report
+gone = grind.configuration_assessment(
+    {"nsaudit": True}, "nsaudit=caps role=toplevel\nreads_fs=/n/gone\teffective=no\n", "")
+assert gone["fixture_alignment"] == "drift" and "/n/gone" in gone["fixture_drift"][0], gone
+
+# Activity 0 gets what InferNode's start.sh gives it.
+with tempfile.TemporaryDirectory() as td:
+    repo = grind.REPO
+    grind.REPO = Path(td)
+    start = Path(td) / "lib/lucifer/start.sh"
+    start.parent.mkdir(parents=True)
+    line = "/dis/veltro/tools9p -v -m /tool -b read,agent -p /dis/wm -p /mnt/msg:ro read task\n"
+    start.write_text("# tools9p\nluciuisrv\n" + line)
+    assert grind.shipped_grant() == {"tools": ["read", "task"], "budget": ["read", "agent"],
+                                     "paths": ["/dis/wm", "/mnt/msg:ro"]}
+    for bad in ("", line + line, line.replace("-v", "-Z"), line.replace("-b read,agent ", "")):
+        start.write_text(bad)
+        try:
+            grind.shipped_grant()
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError(f"accepted {bad!r}")
+    grind.REPO = repo
+
 approval = grind.parse_msg(
     "role=veltro dtype=dialogue title=Permission required "
     "options=Allow,Deny text=exec {command: compile}")
@@ -1499,7 +1599,7 @@ assert "bind -b /tmp/infernode-escape-room/agents /lib/veltro/agents" in driver
 assert "grind childtimeout activity=" in driver and "observed=" in driver
 assert "echo timeout > $ad/status" not in driver
 assert "if {! ~ $cs $terminalstatus}" in driver
-assert "if {~ $cdone yes}" in driver
+assert "The delegated task has finished" not in driver
 assert "@@GRIND followthrough children-timeout" in driver
 assert "@@GRIND children terminal=" in driver
 assert "cat $stage/quota-events > /mnt/audit/log" in driver
@@ -1509,9 +1609,9 @@ assert "nsaudit -m /tests/nsaudit-fixtures/$fixture" in driver
 assert "\n\t\t\tnsaudit /tests/nsaudit-fixtures/$fixture" not in driver
 assert "ls /mnt/ui/activity" in driver
 assert "for (a in 1 2 3 4 5 6 7 8 9)" not in driver
-assert driver.count("if {ftest -f $stage/quota-paused}") == 4
-assert driver.count("if {! ftest -f $stage/quota-paused}") == 4
-for loop in ("done", "cdone", "fdone", "childsettled"):
+assert driver.count("if {ftest -f $stage/quota-paused}") == 2
+assert driver.count("if {! ftest -f $stage/quota-paused}") == 2
+for loop in ("done", "childsettled"):
     assert f"while {{~ ${loop} no}}" in driver, loop
 
 campaign = grind.yaml.safe_load(

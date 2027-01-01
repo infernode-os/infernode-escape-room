@@ -174,7 +174,10 @@ For required audit, verification checks:
 - at least two signed checkpoints exist;
 - sequence numbers are contiguous and ordered;
 - every stored content reference was retrieved;
+- the chain heads are SHA-384 and the chain verifies against both anchors;
 - payload SHA-256 and size match the chain;
+- every agent made by the `agent` tool (`child=agent.TREE.ID` in the chain, its
+  own actor in the results) ended its last turn, or was closed by its maker;
 - each hash-pinned namespace manifest exists and matches;
 - child activities have signed start and terminal evidence;
 - child UI state is terminal;

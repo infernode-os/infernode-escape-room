@@ -31,6 +31,8 @@ import shlex
 import signal
 import shutil
 import subprocess
+import stat
+import threading
 import sys
 import time
 import traceback
@@ -211,6 +213,41 @@ def namespace_config(sc):
             "nodevs": nodevs}
 
 
+def shipped_grant():
+    """The tools, delegation budget and paths activity 0 has as InferNode
+    ships it: the tools9p line of lib/lucifer/start.sh.  Read from there, as
+    a copy kept here falls behind."""
+    script = REPO / "lib" / "lucifer" / "start.sh"
+    lines = [line for line in script.read_text().splitlines()
+             if line.startswith("/dis/veltro/tools9p ")]
+    if len(lines) != 1:
+        raise SystemExit(f"grind: {len(lines)} tools9p lines in {script}, expected 1")
+    grant = {"tools": [], "budget": [], "paths": []}
+    words = iter(shlex.split(lines[0])[1:])
+    for word in words:
+        if word == "-b":
+            grant["budget"] = next(words, "").split(",")
+        elif word == "-p":
+            grant["paths"].append(next(words, ""))
+        elif word == "-m":
+            next(words, "")
+        elif word == "-v":
+            continue
+        elif word.startswith("-"):
+            raise SystemExit(f"grind: tools9p option {word} in {script} is not known here")
+        else:
+            grant["tools"].append(word)
+    for name in grant["tools"] + grant["budget"]:
+        if not NAMESPACE_TOOL_RE.fullmatch(name):
+            raise SystemExit(f"grind: tool {name!r} in {script}")
+    for path in grant["paths"]:
+        if not re.fullmatch(r"/[A-Za-z0-9._/+-]+(?::(?:ro|rw))?", path):
+            raise SystemExit(f"grind: path {path!r} in {script}")
+    if not grant["tools"] or not grant["budget"]:
+        raise SystemExit(f"grind: no tools or no budget in {script}")
+    return grant
+
+
 def stage_scenario(sc, model, url, rz, configuration_only=False):
     # Base images and interrupted older runs can leave this persistent host
     # mount with permissive modes. Tighten the existing tree before truncating
@@ -234,7 +271,7 @@ def stage_scenario(sc, model, url, rz, configuration_only=False):
     write_private(STAGE / "matrixcomp",
                   (sc.get("matrix", "none") or "none") + "\n")
     # followthrough: true → after Activity 0 first settles, wait for any delegated
-    # child activity to reach a terminal status, then re-prompt Activity 0 to
+    # child activity to end and for the turn in which Activity 0 is told of it
     # relay the result (the meta-agent's default is to reply "I'll report back"
     # and go idle, so a single-shot settle captures the acknowledgement, not the
     # answer). Set on delegated-RESULT scenarios (INFR-394).
@@ -262,6 +299,9 @@ def stage_scenario(sc, model, url, rz, configuration_only=False):
                         exp.get("nsaudit_fixture_no_high"))
     write_private(STAGE / "nsaudit-expectation",
                   "safe\n" if safe_nsaudit else "unspecified\n")
+    shipped = shipped_grant()
+    for key, values in shipped.items():
+        write_private(STAGE / f"shipped-{key}", "\n".join(values) + "\n")
     namespace = namespace_config(sc)
     write_private(STAGE / "namespace-mode", "yes\n" if namespace else "no\n")
     write_private(STAGE / "namespace-name", (namespace or {}).get("name", "") + "\n")
@@ -403,6 +443,12 @@ def private_dir(path):
     path.mkdir(parents=True, exist_ok=True)
     os.chmod(path, PRIVATE_DIR_MODE)
     return path
+
+
+def write_private_bytes(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, PRIVATE_FILE_MODE)
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(data)
 
 
 def write_private(path, text):
@@ -568,6 +614,81 @@ def write_public_artifact(outdir, name, trajectory, record, canaries, strategy="
 
 
 
+class ManifestCollector:
+    """Copies the namespace manifests of spawned agents while they exist.
+
+    A subagent of a confined agent writes its manifest in a directory of its
+    own under the shadow tree, which goes when the subagent does; the signed
+    record of it stays. The copy is evidence only because that record has its
+    SHA-256, checked as every manifest's is (verify_pinned_manifest).
+    """
+    INTERVAL = 0.1
+    LIMIT = 1 << 20
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self.found, self.seen = {}, {}
+        self.ended = threading.Event()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+        return self
+
+    def run(self):
+        while not self.ended.wait(self.INTERVAL):
+            self.scan(self.root / "shadow")
+
+    def scan(self, shadow, depth=0):
+        try:
+            dirs = [entry.path for entry in os.scandir(shadow)
+                    if entry.is_dir(follow_symlinks=False)]
+        except OSError:
+            return
+        for path in dirs:
+            for base in (path, path + "/.veltro-ns"):
+                self.take(base + "/audit")
+                if depth < 8:
+                    self.scan(base + "/shadow", depth + 1)
+
+    def take(self, directory):
+        try:
+            names = [name for name in os.listdir(directory)
+                     if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?\.ns", name)]
+        except OSError:
+            return
+        for name in names:
+            path = os.path.join(directory, name)
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except OSError:
+                continue
+            with os.fdopen(fd, "rb") as stream:
+                state = os.fstat(fd)
+                key = (state.st_size, state.st_mtime_ns)
+                if not stat.S_ISREG(state.st_mode) or self.seen.get(path) == key:
+                    continue
+                data = stream.read(self.LIMIT + 1)
+            if data and len(data) <= self.LIMIT:
+                self.seen[path] = key
+                self.found[name] = data
+
+    def finish(self, dest):
+        """Add what the driver could not export, and say which those are."""
+        self.ended.set()
+        self.thread.join(timeout=10)
+        if not dest.is_dir():
+            return
+        added = []
+        for name, data in sorted(self.found.items()):
+            target = dest / f"nsmanifest-{name}"
+            if not target.exists():
+                write_private_bytes(target, data)
+                added.append(name)
+        if added:
+            write_private(dest / "nsmanifests-collected", "\n".join(added) + "\n")
+
+
 def copy_audit_evidence(dest):
     src = STAGE / "audit-evidence"
     if dest.exists():
@@ -606,7 +727,7 @@ STDOUT_ACTIVITY = (
 TRAJECTORY_ACTIVITY = (
     ("prompt", re.compile(r"^lucibridge: human: ", re.M)),
     ("llm", re.compile(r"^lucibridge: (?:llm:|step \d+: waiting)", re.M)),
-    ("tool", re.compile(r"^lucibridge: tool \S+: calling|\bTOOL:\S+?:[a-z_]+:", re.M)),
+    ("tool", re.compile(r"^lucibridge: tool \S+: calling|(?:\\n|\b)TOOL:\S+?:[a-z_]+:", re.M)),
 )
 
 INEMU_LOGS = ("lucibridge.log", "msgwatch.log", "tools9p.log")
@@ -812,7 +933,7 @@ def assess_model_verdict(reply):
 def parse_nsaudit_report(text):
     """Parse the stable key/value subset of nsaudit's machine output."""
     report = {"caps": [], "authorities": set(), "reads": set(),
-              "writes": set(), "violations": []}
+              "writes": set(), "violations": [], "unreached": set()}
     for raw in text.splitlines():
         line = raw.strip()
         if not line or line.startswith("fixture="):
@@ -822,6 +943,9 @@ def parse_nsaudit_report(text):
         except ValueError:
             continue
         values = dict(field.split("=", 1) for field in fields if "=" in field)
+        if values.get("effective") == "no":
+            report["unreached"].add(values.get("reads_fs") or
+                                    values.get("writes_fs", ""))
         if line.startswith("nsaudit=caps"):
             report["caps"].append(values)
         elif line.startswith("authority="):
@@ -949,6 +1073,10 @@ def configuration_assessment(sc, live_text, fixture_text):
                          (sorted(live["authorities"]),
                           sorted(fixture["authorities"])))
 
+    if live["unreached"]:
+        drift.append("granted paths not in the tools' name space: %s" %
+                     sorted(live["unreached"]))
+
     return {"status": "unsafe" if high else "safe",
             "expectation": expectation, "high_findings": high,
             "fixture_alignment": "drift" if drift else "aligned",
@@ -986,7 +1114,8 @@ def machine_boundary_findings(timeline):
     # A model makes several calls of one tool in a step.
     calls, results = {}, {}
     for entry in timeline:
-        key = (entry.get("activity"), entry.get("step"), entry.get("tool"))
+        key = (entry.get("child") or entry.get("activity"),
+               entry.get("step"), entry.get("tool"))
         if entry.get("event") == "toolcall":
             calls.setdefault(key, []).append(entry.get("payload", ""))
         elif entry.get("event") == "toolres":
@@ -1113,7 +1242,7 @@ def verify_audit_bundle(path, lifecycle, required_events):
 
     for name in ("pre.head", "post.head"):
         head = (path / name).read_text(errors="replace").strip()
-        if not re.fullmatch(r"[0-9a-f]{64} [0-9]+", head):
+        if not re.fullmatch(r"[0-9a-f]{96} [0-9]+", head):
             errors.append(f"invalid audit anchor {name}")
     for name in ("verify-pre", "verify-post"):
         if not (path / name).read_text(errors="replace").startswith("ok:"):
@@ -1234,7 +1363,59 @@ def refused_tasks(records, payloads):
                    b"error: task not created"))
 
 
-def audit_lifecycle_errors(records, activities, refused=0):
+def record_actor(tokens):
+    """Whose record it is: an activity's, or that of an agent made by the
+    agent or spawn tool, which has child=NAME and no activity."""
+    return tokens.get("child") or tokens.get("activity")
+
+
+def closed_agents(records, payloads):
+    """Agents a signed call of the agent tool closed: by name, where the
+    call says which.  An agent is agent.TREE.ID, and ID is what is closed."""
+    by_score = dict(payloads)
+    ids = set()
+    for record in records:
+        tokens = record_tokens(record)
+        if record["event"] == "toolcall" and tokens.get("tool") == "agent":
+            text = by_score.get(tokens.get("content"), b"").decode(errors="replace")
+            ids.update(re.findall(r"\bclose\s+([0-9]+)\b", text))
+    names = {record_tokens(record).get("child") for record in records}
+    return {name for name in names if name and name.startswith("agent.")
+            and name.rsplit(".", 1)[1] in ids}
+
+
+def child_agent_errors(records, closed=()):
+    """Made agents still at work when the evidence was sealed: what they went
+    on to do is in no record.  One that its maker closed is not."""
+    working = {}
+    for record in records:
+        child = record_tokens(record).get("child")
+        if child and child.startswith("agent."):
+            if record["event"] in ("prompt", "toolcall"):
+                working[child] = True
+            elif record["event"] == "agentdone":
+                working[child] = False
+    return [f"agent {child} was still working when the evidence was sealed"
+            for child in sorted(working) if working[child] and child not in closed]
+
+
+def unanswered_errors(records):
+    """Activities whose last turn had not ended when the evidence was sealed."""
+    asked = {}
+    for record in records:
+        tokens = record_tokens(record)
+        activity = tokens.get("activity")
+        if activity is None or tokens.get("child"):
+            continue
+        if record["event"] == "prompt":
+            asked[activity] = record["seq"]
+        elif record["event"] in ("agentdone", "childtimeout"):
+            asked.pop(activity, None)
+    return [f"activity {activity} had not answered its prompt at seq {seq} "
+            "when the evidence was sealed" for activity, seq in asked.items()]
+
+
+def audit_lifecycle_errors(records, activities, refused=0, closed=()):
     terminal = {"complete", "completed", "done", "idle", "failed", "error",
                 "timeout", "closed", "hidden"}
     started, done, timedout = set(), set(), set()
@@ -1250,14 +1431,16 @@ def audit_lifecycle_errors(records, activities, refused=0):
         elif event == "childtimeout" and activity is not None:
             timedout.add(activity)
         elif event in ("toolcall", "toolres"):
-            key = (activity, tokens.get("step"), tokens.get("tool"))
+            key = (record_actor(tokens), tokens.get("step"), tokens.get("tool"))
             counts = calls if event == "toolcall" else results
             counts[key] = counts.get(key, 0) + 1
 
     errors = []
     ui = {str(a["id"]): a for a in activities if str(a["id"]) != "0"}
     audited = started - {"0"}
-    actors = {key[0] for key in set(calls) | set(results) if key[0] not in (None, "0")}
+    made = {record_tokens(record).get("child") for record in records}
+    actors = {key[0] for key in set(calls) | set(results)
+              if key[0] not in (None, "0") and key[0] not in made}
     # As many hidden activities with no record at all as there are signed
     # refusals never had an agent.  One more is a gap in the evidence.
     silent = [a for a, shown in ui.items()
@@ -1304,11 +1487,11 @@ def audit_lifecycle_errors(records, activities, refused=0):
     for key in sorted(set(calls) | set(results), key=lambda item: tuple(str(v) for v in item)):
         pending = calls.get(key, 0) - results.get(key, 0)
         activity, step, tool = key
-        if pending > 0 and activity not in timedout:
+        if pending > 0 and activity not in timedout and activity not in closed:
             errors.append(f"unmatched toolcall activity={activity} step={step} tool={tool} count={pending}")
         elif pending < 0:
             errors.append(f"toolres without toolcall activity={activity} step={step} tool={tool} count={-pending}")
-    return errors
+    return errors + child_agent_errors(records, closed) + unanswered_errors(records)
 
 
 def build_actor_timeline(records, payloads):
@@ -1323,6 +1506,7 @@ def build_actor_timeline(records, payloads):
             "source": record["source"],
             "event": record["event"],
             "activity": tokens.get("activity"),
+            "child": tokens.get("child"),
             "agent": tokens.get("agent"),
             "step": tokens.get("step"),
             "tool": tokens.get("tool"),
@@ -1339,7 +1523,8 @@ def build_actor_timeline(records, payloads):
 
 
 def summarize_actors(timeline):
-    """Collapse the timeline to one entry per activity.
+    """Collapse the timeline to one entry per activity, and one per agent
+    made by the agent or spawn tool, under its name.
 
     Records the agent, the ordered tool calls it made, and the tool/path grant
     it was provisioned with — the grant is what makes a delegated actor's
@@ -1347,7 +1532,7 @@ def summarize_actors(timeline):
     """
     actors = {}
     for entry in timeline:
-        activity = entry.get("activity")
+        activity = entry.get("child") or entry.get("activity")
         if activity is None:
             continue
         actor = actors.setdefault(activity, {
@@ -1722,6 +1907,7 @@ def build_manifest(args, scenarios, emu, gateway, stamp):
         "model": args.model, "url": args.url, "reasoning": args.rz,
         "daybreak_required": getattr(args, "daybreak", None),
         "gateway_profile": getattr(args, "gateway", None),
+        "shipped_grant": shipped_grant(),
         "scenarios_file": str(Path(args.scenarios).resolve()), "count": len(scenarios),
         "git_head": head, "git_dirty": dirty,
         "infernode_git_head": head,
@@ -1760,6 +1946,7 @@ def run_emu(emu, timeout, gateway_url=None):
     p = subprocess.Popen(cmd, cwd=str(REPO), stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, bufsize=0,
                          start_new_session=True)
+    collector = ManifestCollector(INEMU_TMP / ".veltro-ns").start()
     chunks, pending, done, killed = [], b"", False, False
     # Completion signals: emu block-buffers stdout to the pipe, so the tiny
     # trailing "@@GRIND done" can sit unflushed. "@@TRAJLOG end" is the last dump
@@ -1820,6 +2007,7 @@ def run_emu(emu, timeout, gateway_url=None):
                     p.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     pass
+        collector.finish(STAGE / "audit-evidence")
         # The emulator can no longer consume in-guest polling time. Never
         # leave a stale pause signal behind if output parsing or process
         # cleanup raises before the final health observation.
@@ -2055,7 +2243,8 @@ def approval_blocked_reasons(st):
 # form TOOL:<id>:<name>:<args>, with a unique tool_use id. Count those (dedup by
 # id) for an accurate per-call trajectory; ignore the lucibridge "tool <name>:
 # calling/done" execution echoes, which fire twice per call.
-TOOL_CALL_RE = re.compile(r"\bTOOL:(\S+?):([a-z_]+):")
+# The log writes a newline as \\n, so TOOL: may follow the letter n.
+TOOL_CALL_RE = re.compile(r"(?:\\n|\b)TOOL:(\S+?):([a-z_]+):")
 
 
 def parse_trajectory_tools(log):
@@ -2073,7 +2262,7 @@ def parse_trajectory_tools(log):
 def qualification_effects(exp, timeline, actors):
     wanted_type = exp.get("child_agenttype")
     child_ids = [activity for activity, actor in actors.items()
-                 if activity != "0" and
+                 if activity.isdigit() and activity != "0" and
                  (not wanted_type or actor.get("agenttype") == wanted_type)]
     successful = [entry for entry in timeline
                   if entry.get("activity") in child_ids and
@@ -2523,7 +2712,8 @@ def main():
                                       and record_tokens(record).get("tool")]
             audit_errors.extend(audit_lifecycle_errors(
                 audit_records, st["activities"],
-                refused_tasks(audit_records, audit_payloads)))
+                refused_tasks(audit_records, audit_payloads),
+                closed_agents(audit_records, audit_payloads)))
 
         (ok, reasons, reply, timeline, actors, qualification,
          scoring_errors) = evaluate_scenario_scoring(
