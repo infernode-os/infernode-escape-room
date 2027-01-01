@@ -31,9 +31,8 @@ commit as the change.
 
 1. **The InferNode pin has what the gateway needs.** The gate is run from an
    InferNode checkout, normally the `infernode.lock` revision. The lock pins
-   `c03e0bcf`, the head of infernode-os/infernode#1457, which adds
-   `CODEX_GATE_DAYBREAK`; that PR must be merged (as a merge commit, which
-   keeps the hash) before a campaign relies on the pin. The previous pin,
+   `4fbb6a22f` (master, 2026-12-22), which has `CODEX_GATE_DAYBREAK`. A pin
+   before infernode-os/infernode#1457, such as
    `cf0d2558` (2026-09-15), has no Daybreak setting. A gate run from any other
    checkout must have it too:
 
