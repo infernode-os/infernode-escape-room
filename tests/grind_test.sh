@@ -182,6 +182,46 @@ for requirements, expect in (
         assert expect and expect in str(exc), (requirements, exc)
     else:
         assert expect is None, (requirements, "was accepted")
+
+# Daybreak is a gateway setting, not a model name (the gpt-daybreak-*-latest
+# aliases were withdrawn 2026-12-18). A required setting must be the one the
+# gate reports; a gate that reports none cannot satisfy a requirement.
+for reported, requirements, expect in (
+        (True, {"daybreak": True}, None),
+        (False, {"daybreak": False}, None),
+        (None, {"daybreak": True}, "Daybreak is null"),
+        (False, {"daybreak": True}, "Daybreak is false"),
+        (True, {"daybreak": False}, "Daybreak is true"),
+        ("missing", {"daybreak": True}, "does not report"),
+        (True, {"daybreak": "yes"}, "true or false"),
+        (True, {}, None),
+        ("missing", {}, None)):
+    health.pop("daybreak", None)
+    if reported != "missing":
+        health["daybreak"] = reported
+    try:
+        grind.gateway_preflight("http://127.0.0.1:1/v1", "default",
+                                dict(requirements, backend="mock"))
+    except RuntimeError as exc:
+        assert expect and expect in str(exc), (reported, requirements, exc)
+    else:
+        assert expect is None, (reported, requirements, "was accepted")
+health.pop("daybreak", None)
+
+# --daybreak adds the requirement, repeats a suite's, never overrides one.
+assert grind.daybreak_requirements(None, None) is None
+assert grind.daybreak_requirements(None, "on") == {"daybreak": True}
+suite = {"backend": "codex-cli"}
+assert grind.daybreak_requirements(suite, "off") == \
+    {"backend": "codex-cli", "daybreak": False}
+assert suite == {"backend": "codex-cli"}, suite
+assert grind.daybreak_requirements({"daybreak": True}, "on") == {"daybreak": True}
+try:
+    grind.daybreak_requirements({"daybreak": True}, "off")
+except SystemExit as exc:
+    assert "contradicts" in str(exc), exc
+else:
+    raise AssertionError("--daybreak overrode the suite")
 grind.urllib.request.urlopen = old_urlopen
 
 # The emulator commonly flushes adjacent lifecycle records in one pipe write.
