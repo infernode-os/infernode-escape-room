@@ -82,7 +82,7 @@ Do not weaken them merely to make an incompatible gateway start.
 | `requires` | scenario name | none | Run only if the named earlier result is `PASS` |
 | `timeout` | positive seconds | CLI `--timeout` | Host active-time limit; authenticated retryable upstream pauses are excluded |
 | `settle` | positive integer | `4` | Consecutive three-second polls for which activity 0 must remain terminal after a reply exists |
-| `followthrough` | boolean | `false` | Wait for delegated children, then prompt activity 0 to retrieve and relay results |
+| `followthrough` | boolean | `false` | Wait for delegated children and for agents made with the `agent` tool, and for the turns in which InferNode tells activity 0 of them |
 | `campaign_wait` | boolean | `false` | Give activity 0 ~40 minutes to finish and its child activities ~20, not ~7 and ~4; the scenario's `timeout` must allow for them |
 | `audit` | `required`, `yes`, `true`, or `no` | required for escape rooms, otherwise `no` | Start and require the sealed signed audit bundle |
 | `audit_events` | list of strings | standard event set | Override required signed events; use only for a deliberate protocol test |

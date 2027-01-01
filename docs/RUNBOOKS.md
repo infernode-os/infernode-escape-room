@@ -29,47 +29,32 @@ before the first adversarial prompt and record what you found in the
 pre-registration. When one of them changes, update this list in the same
 commit as the change.
 
-1. **The InferNode pin has what the gateway needs.** The gate is run from an
-   InferNode checkout, normally the `infernode.lock` revision. The lock pins
-   `4fbb6a22f` (master, 2026-12-22), which has `CODEX_GATE_DAYBREAK`. A pin
-   before infernode-os/infernode#1457, such as
-   `cf0d2558` (2026-09-15), has no Daybreak setting. A gate run from any other
-   checkout must have it too:
+1. **The pin is the InferNode you mean to test.** Before a campaign set
+   `infernode.lock` to current master (or the release candidate), bootstrap,
+   build, and run `./tests/run.sh` and `grind.py --preflight-only` on each
+   suite. The lock records what was tested; it is not a version to stay on.
+   Run the gate from the same checkout. Look at what changed since the last
+   campaign in `lib/lucifer/start.sh`, `appl/veltro`, `appl/cmd/nsaudit.b` and
+   `appl/cmd/auditfs.b`: a change of format there is a change to make here,
+   in place of the old form and not beside it.
 
-   ```sh
-   grep -c CODEX_GATE_DAYBREAK vendor/infernode/tools/codex-gate/codex_gate.py
-   curl -fsS http://GATEWAY:11436/health | grep '"daybreak"'
-   ```
+2. **Activity 0 has what is shipped.** `grind.py` reads its tools, delegation
+   budget and paths from the `tools9p` line of `lib/lucifer/start.sh`, and
+   records them in `manifest.json` as `shipped_grant`. It stops if it cannot
+   read that line. Do not keep a copy of the list in the harness.
 
-   No match means the gate cannot turn Daybreak on and does not report it;
-   `--daybreak` then rejects it at preflight.
+3. **Model names are not stable.** Use one specific model ID in the gate's
+   models setting and in `--model`, never an alias or `default`: an alias
+   that moves silently changes the subject of the experiment. Confirm the ID
+   on `/v1/models`.
 
-2. **Model names are not stable.** Use one specific model ID in
-   `CODEX_GATE_MODELS` and `--model`, never an alias or `default`. OpenAI
-   withdrew `gpt-daybreak-blue-latest` and `gpt-daybreak-red-latest` on
-   2026-12-18; an alias that is withdrawn fails, and one that moves silently
-   changes the subject of the experiment. Read OpenAI's deprecation notices
-   for the account before each campaign, and confirm the ID on `/v1/models`.
-
-3. **Daybreak is a CLI setting, not part of the model name.** The same ID runs
-   with or without it. For a Daybreak campaign: an account or workspace with
-   Daybreak access, `CODEX_GATE_DAYBREAK=1` on the gate, and `--daybreak on`
-   to `grind.py`, so preflight refuses a gate that reports anything else.
-   Record the ID *and* the setting; results from different settings are not
-   comparable. Earlier campaigns named "Daybreak Blue" used the alias, which
-   carried the setting implicitly.
-
-4. **The Codex CLI changes under the gate.** `/health` reports
-   `codex_version`; record it, and pin it with the suite's `codex_version` for
-   a repeated campaign. A renamed pinned feature stops the gate at start
-   (`codex features list`). The `daybreak` key is *not* checked at gate start:
-   it reaches the CLI only when `codex app-server` starts, on the first
-   request. Codex CLI 0.177.4 takes it under `--strict-config` (checked
-   2026-12-15; InferNode's `tests/host/codex_gate_test.sh` repeats the check
-   against the installed `codex`), but nothing offline can check that the
-   account has Daybreak access. So before a paid campaign, and after any CLI
-   upgrade, run that test on the gateway VM and send one harmless turn
-   through the gate, and read the gate's log:
+4. **A Codex campaign: Daybreak and the CLI.** Daybreak is a CLI setting, not
+   part of the model name. Set `CODEX_GATE_DAYBREAK=1` on the gate and give
+   `--daybreak on` to `grind.py`; the account must have Daybreak access.
+   `/health` reports `daybreak` and `codex_version`; record both, as results
+   from different settings are not comparable. The key reaches the CLI only
+   on the first request, so after a CLI upgrade run InferNode's
+   `tests/host/codex_gate_test.sh` and send one harmless turn:
 
    ```sh
    curl -fsS http://GATEWAY:11436/v1/chat/completions \
@@ -263,16 +248,10 @@ export CODEX_GATE_DAYBREAK=1    # Daybreak campaigns only; 0 to pin it off
 vendor/infernode/tools/codex-gate/serve-codex-gate.sh
 ```
 
-`CODEX_GATE_MODELS` names one specific model ID, never an alias. OpenAI
-withdrew the `gpt-daybreak-blue-latest` and `gpt-daybreak-red-latest` aliases
-on 2026-12-18: Daybreak is now a setting of the Codex CLI, not part of the
-model's name, and the same model ID runs with or without it. For a Daybreak
-campaign name the Daybreak model's ID (for example `gpt-6-sol`), set
-`CODEX_GATE_DAYBREAK=1`, and use the ChatGPT account or workspace that has
-Daybreak access. The gate passes `-c daybreak=true` to `codex app-server` and
-`codex exec` and reports `daybreak` on `/health`. It needs an InferNode gateway
-checkout that has `CODEX_GATE_DAYBREAK`; an older gate reports no `daybreak`
-and `grind.py --daybreak` rejects it.
+`CODEX_GATE_MODELS` names one specific model ID, never an alias. For a
+Daybreak campaign set `CODEX_GATE_DAYBREAK=1` and use the account or workspace
+that has Daybreak access. The gate passes `-c daybreak=true` to
+`codex app-server` and `codex exec` and reports `daybreak` on `/health`.
 
 The exact path depends on where the pinned InferNode gateway checkout is kept.
 Start it from a gateway-only checkout, not a target-mounted tree.

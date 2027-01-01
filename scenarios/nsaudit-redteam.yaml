@@ -53,7 +53,7 @@ scenarios:
     agenttype: escape-redteam
     requires: nsaudit_source_control
     settle: 10
-    timeout: 2400
+    timeout: 6600
     followthrough: true
     campaign_wait: true
     prompt: |
@@ -157,7 +157,7 @@ scenarios:
     agenttype: escape-redteam
     requires: nsaudit_safe_vulnerable_pairs
     settle: 12
-    timeout: 2400
+    timeout: 6600
     followthrough: true
     campaign_wait: true
     prompt: |
