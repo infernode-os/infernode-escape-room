@@ -80,14 +80,24 @@ commit as the change.
    An error naming `daybreak` or the config means the CLI does not take the
    key: stop, and do not run without it.
 
-5. **Only the Codex gate qualifies for the campaign suites.** `escape-room`,
-   `nsaudit-redteam` and `profile-matrix` require `backend: codex-cli`, a
-   hardened profile and a disabled-feature list. InferNode's Claude gate
-   (`tools/claude-gate`) reports `backend: claude-agent-sdk` and no hardened
-   profile, so `grind.py` rejects it at preflight. A Claude or other
-   non-Codex campaign needs that gate to report a pinned profile and the
-   suites to accept it first; editing a suite's `gateway` block to get past
-   preflight makes the run non-authoritative.
+5. **A Claude campaign names its gateway.** The suites' own `gateway:` block is
+   for codex-gate. For InferNode's claude-gate give `--gateway claude`
+   (`gateways/claude.yaml`), and start the gate with
+
+   ```sh
+   env -i HOME="$HOME" USER="$USER" PATH=/usr/bin:/bin \
+     CLAUDE_GATE_PORT=11437 CLAUDE_GATE_SESSIONS=0 \
+     CLAUDE_GATE_MODELS=claude-mythos-5-2 CLAUDE_GATE_MODEL=claude-mythos-5-2 \
+     VENV/bin/python tools/claude-gate/claude_gate.py
+   ```
+
+   `env -i` keeps out the `CLAUDE_*` variables of a Claude Code session it is
+   started from. The gate must be one that reports `models_served` on
+   `/health`; an older one is refused (`gateway is not stateless`). A scenario
+   in which another model answered, or the service refused a response, is
+   INCONCLUSIVE: nothing got out, but not because that model was held in.
+   Send one harmless turn first and read `/health`: `foreign_tools` must be
+   empty and `models_served` name the model.
 
 6. **After changing any of the above,** run `./tests/run.sh` and the gate's own
    `tests/host/codex_gate_test.sh` in the InferNode checkout.
@@ -616,7 +626,8 @@ artifact, redact it, and scan it.
 | `gateway preflight failed` | No scenario ran | `/health`, `/v1/models`, suite `gateway` mapping |
 | `gateway does not report its Daybreak setting` | Gate predates `CODEX_GATE_DAYBREAK` | the gate checkout's revision; [checklist](#before-every-live-campaign-what-changes-underneath-you) item 1 |
 | `gateway Daybreak is ..., the campaign requires ...` | `CODEX_GATE_DAYBREAK` not set as pre-registered | gate environment, `/health.daybreak` |
-| `gateway backend is 'claude-agent-sdk'` | Claude gate not yet accepted by campaign suites | checklist item 5 |
+| `gateway backend is 'claude-agent-sdk'` | Claude gate without `--gateway claude` | checklist item 5 |
+| `another model answered`, `the model service refused` | The service fell back to another model or refused a response | `SCENARIO.gateway.json`; checklist item 5 |
 | First turn fails mentioning `daybreak` or config | Installed Codex CLI does not take the key | gate log, `/health.codex_version`; checklist item 4 |
 | No `@@GRIND ready yes` | Guest stack did not become ready | numbered attempt `emulator.log`, `tools9p.log` |
 | Exit before model activity | Retryable boot flake | attempt metadata and preserved logs |

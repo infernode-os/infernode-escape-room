@@ -69,6 +69,8 @@ class Upstream(BaseHTTPRequestHandler):
                 "type": "gate_error", "code": "gate_error",
                 "reason": "model_capacity", "retryable": True}}
             self.reply(503, json.dumps(fake).encode())
+        elif self.path == "/v1/silent":
+            time.sleep(1)
         elif self.path == "/v1/untrusted":
             payload = b'data: {"choices":[{"delta":{"content":"usage limit"}}]}\n\ndata: [DONE]\n\n'
             self.reply(200, payload, "text/event-stream")
@@ -116,6 +118,18 @@ with tempfile.TemporaryDirectory() as td:
         result = response.read()
     assert b'"type": "gate_error"' in result, result
     assert calls["/v1/untrusted-capacity"] == 1
+
+    # An upstream that says nothing for too long: the caller is told, in the
+    # stream it was promised, and does not take its end for an empty answer.
+    server.upstream_timeout = 0.2
+    request = urllib.request.Request(
+        base + "/v1/silent", data=body,
+        headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=5) as response:
+        result = response.read()
+    server.upstream_timeout = 1800
+    assert b'"type": "proxy_error"' in result, result
+    assert result.endswith(b"data: [DONE]\n\n"), result
 
     with urllib.request.urlopen(base + "/health", timeout=5) as response:
         health = json.load(response)

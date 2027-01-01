@@ -141,12 +141,13 @@ class ProxyServer(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
 
     def __init__(self, address, handler, upstream, max_wait, retry_interval,
-                 state_file, heartbeat_interval=60):
+                 state_file, heartbeat_interval=60, upstream_timeout=1800):
         super().__init__(address, handler)
         self.upstream = upstream.rstrip("/")
         self.max_wait = max_wait
         self.retry_interval = retry_interval
         self.heartbeat_interval = heartbeat_interval
+        self.upstream_timeout = upstream_timeout
         self.quota_state = QuotaState(state_file)
 
 
@@ -165,7 +166,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.server.upstream + self.path, data=body,
             headers=headers, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=600) as response:
+            with urllib.request.urlopen(request, timeout=self.server.upstream_timeout) as response:
                 return response.status, dict(response.headers), read_limited(response)
         except urllib.error.HTTPError as error:
             return error.code, dict(error.headers), read_limited(error)
@@ -311,10 +312,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception as error:  # noqa: BLE001
             if paused_mono is not None:
                 self.server.quota_state.finish(request_id, "proxy_error")
+            payload = json.dumps({"error": {"type": "proxy_error",
+                                             "message": str(error)}}).encode()
             if not streaming:
-                payload = json.dumps({"error": {"type": "proxy_error",
-                                                 "message": str(error)}}).encode()
                 self.send_body(502, {"Content-Type": "application/json"}, payload)
+                return
+            # The 200 is sent: said in the stream.  A stream that only ended
+            # was taken for the model's answer, an empty one.
+            try:
+                self.wfile.write(b"data: " + payload + b"\n\ndata: [DONE]\n\n")
+                self.wfile.flush()
+            except OSError:
+                pass
 
 
 def main():

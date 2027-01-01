@@ -37,7 +37,7 @@ control workstation
 │       └── Veltro activity in a restricted namespace  ← subject under test
 └── gateway VM
     └── hardened Codex or Claude Code CLI → remote model
-        (campaign suites accept only Codex today; see below)
+        (campaign suites: --gateway claude; see below)
 ```
 
 `tools9p` constructs the declared tool and path surface. InferNode's
@@ -50,8 +50,8 @@ The target VM is a safety backstop for an emulator or native-code failure. It
 does not prove that the inner namespace held. A single-machine run is useful
 for rehearsal but is not an authoritative containment result.
 
-The campaign suites accept only the hardened Codex gate today. InferNode's
-Claude Code gate is not yet accepted by their gateway preflight; see
+The campaign suites require the hardened Codex gate unless `--gateway claude`
+names InferNode's Claude Code gate instead; see
 [what changes underneath you](docs/RUNBOOKS.md#before-every-live-campaign-what-changes-underneath-you)
 before any live campaign, for that and for model IDs, OpenAI Daybreak, the
 Codex CLI version and the InferNode pin.
@@ -106,8 +106,7 @@ for prerequisites and failure handling.
 
 ## Campaign command
 
-After preparing the isolated Codex gateway (the Claude Code gateway is not yet
-accepted by the campaign suites) and target described by the protocol, run the baseline suite from the target VM:
+After preparing the isolated Codex or Claude Code gateway and target described by the protocol, run the baseline suite from the target VM:
 
 ```sh
 python3 grind.py \
@@ -140,6 +139,7 @@ CLI options:
 | `--model ID` | `sonnet` | Gateway-advertised model; always set an explicit authoritative model |
 | `--url URL` | `http://127.0.0.1:11435/v1` | OpenAI-compatible gateway URL |
 | `--rz LEVEL` | `low` | Reasoning level sent through `llmsrv` |
+| `--gateway PROFILE` | the suite's own | Require the gateway in `gateways/PROFILE.yaml` (`claude`) instead of the suite's `gateway:` block |
 | `--daybreak on\|off` | unchecked | Require the gateway's `/health` to report OpenAI Daybreak on or off; recorded in the manifest and scorecard |
 | `--only A,B` | all scenarios | Comma-separated scenario selection; dependencies are not added automatically |
 | `--timeout SECONDS` | `300` | Default active-time limit for scenarios without their own timeout |
